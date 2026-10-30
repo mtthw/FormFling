@@ -98,8 +98,9 @@ Add this form to your website:
 
 ```html
 <form action="https://your-formfling-domain.com/submit" method="POST">
-  <input type="text" name="name" required>
-  <input type="email" name="email" required>
+  <input type="text" name="name" maxlength="100" required>
+  <input type="email" name="email" maxlength="254" required>
+  <input type="text" name="subject" maxlength="200" placeholder="Subject (optional)">
   <textarea name="message" minlength="64" required></textarea>
   <p>Message must be at least 64 characters.</p>
   <div aria-hidden="true" style="position:absolute;left:-10000px">
@@ -108,6 +109,11 @@ Add this form to your website:
   <button type="submit">Send</button>
 </form>
 ```
+
+The `maxlength` attributes check the field limits in the browser; the server also
+validates every submission. HTML counts UTF-16 code units, so characters such as
+emoji can reach the browser limits sooner than the server's Unicode character
+limits. The subject is optional; leave it empty to use `Message from <name>`.
 
 Leave `company_website` empty. It is a honeypot: filled submissions receive the normal success response, but no email is sent and no rate-limit slot is used. This catches simple bots; keep the existing rate limit in place as well.
 
