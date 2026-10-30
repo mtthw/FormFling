@@ -149,3 +149,28 @@ func TestValidateFormMessageMinimumLength(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateFormHeaderLimits(t *testing.T) {
+	for _, char := range []string{"a", "🙂"} {
+		for _, extra := range []int{0, 1} {
+			form := models.FormData{
+				Name:  strings.Repeat(char, MaxNameCharacters+extra),
+				Email: "alice@example.com", Message: strings.Repeat("a", 64),
+			}
+			if err := ValidateForm(form); (err != nil) != (extra > 0) {
+				t.Errorf("name boundary (%q, extra %d): %v", char, extra, err)
+			}
+			form.Name = "Alice"
+			form.Subject = strings.Repeat(char, MaxSubjectCharacters+extra)
+			if err := ValidateForm(form); (err != nil) != (extra > 0) {
+				t.Errorf("subject boundary (%q, extra %d): %v", char, extra, err)
+			}
+		}
+	}
+	for _, length := range []int{MaxEmailBytes, MaxEmailBytes + 1} {
+		email := strings.Repeat("a", length-len("@example.com")) + "@example.com"
+		if got := ValidateEmail(email); got != (length == MaxEmailBytes) {
+			t.Errorf("ValidateEmail at %d bytes = %t", length, got)
+		}
+	}
+}

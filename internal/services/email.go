@@ -3,6 +3,7 @@ package services
 import (
 	"bytes"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log"
@@ -63,6 +64,9 @@ func (s *EmailService) SendEmail(formData models.FormData, origin string) error 
 }
 
 func (s *EmailService) buildMessage(formData models.FormData, origin string) (string, error) {
+	if err := utils.ValidateHeaderFields(formData); err != nil {
+		return "", err
+	}
 	if !utils.ValidateEmail(formData.Email) || !utils.ValidateEmail(s.config.FromEmail) || !utils.ValidateEmail(s.config.ToEmail) {
 		return "", fmt.Errorf("invalid email address in message")
 	}
@@ -73,13 +77,17 @@ func (s *EmailService) buildMessage(formData models.FormData, origin string) (st
 	if subject == "" {
 		subject = "Message from " + sanitizeHeaderText(formData.Name)
 	}
-	from := (&mail.Address{Name: sanitizeHeaderText(formData.Name), Address: s.config.FromEmail}).String()
-	to := (&mail.Address{Name: sanitizeHeaderText(s.config.ToName), Address: s.config.ToEmail}).String()
+	from := formatAddress(formData.Name, s.config.FromEmail)
+	to := formatAddress(s.config.ToName, s.config.ToEmail)
 	replyTo := (&mail.Address{Address: formData.Email}).String()
 
 	var msg bytes.Buffer
-	fmt.Fprintf(&msg, "Date: %s\r\nFrom: %s\r\nTo: %s\r\nReply-To: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
-		now.Format(time.RFC1123Z), from, to, replyTo, mime.QEncoding.Encode("UTF-8", subject))
+	writeHeader(&msg, "Date", now.Format(time.RFC1123Z))
+	writeHeader(&msg, "From", from)
+	writeHeader(&msg, "To", to)
+	writeHeader(&msg, "Reply-To", replyTo)
+	writeHeader(&msg, "Subject", encodeHeaderText(subject))
+	msg.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
 	qp := quotedprintable.NewWriter(&msg)
 	if _, err := io.WriteString(qp, strings.ReplaceAll(body, "\n", "\r\n")); err != nil {
@@ -89,6 +97,55 @@ func (s *EmailService) buildMessage(formData models.FormData, origin string) (st
 		return "", fmt.Errorf("error closing email body: %w", err)
 	}
 	return msg.String(), nil
+}
+
+// Encode long text even when it is ASCII: mime.WordEncoder otherwise leaves
+// ASCII untouched, including unbroken strings that cannot be folded safely.
+// Each encoded word is at most 68 bytes, with no UTF-8 rune split across words.
+func encodeHeaderText(value string) string {
+	if len(value) <= 42 {
+		return mime.QEncoding.Encode("UTF-8", value)
+	}
+	var words []string
+	chunk := ""
+	for _, r := range value {
+		if len(chunk)+len(string(r)) > 42 {
+			words = append(words, "=?UTF-8?B?"+base64.StdEncoding.EncodeToString([]byte(chunk))+"?=")
+			chunk = ""
+		}
+		chunk += string(r)
+	}
+	if chunk != "" {
+		words = append(words, "=?UTF-8?B?"+base64.StdEncoding.EncodeToString([]byte(chunk))+"?=")
+	}
+	return strings.Join(words, " ")
+}
+
+func formatAddress(name, address string) string {
+	name = sanitizeHeaderText(name)
+	if len(name) > 42 {
+		return encodeHeaderText(name) + " " + (&mail.Address{Address: address}).String()
+	}
+	return (&mail.Address{Name: name, Address: address}).String()
+}
+
+// Fold only at existing spaces. Address tokens remain intact, even when longer
+// than the recommended 78 columns; validated addresses stay below 998 bytes.
+func writeHeader(msg *bytes.Buffer, name, value string) {
+	msg.WriteString(name + ":")
+	column := len(name) + 1
+	for _, word := range strings.Split(value, " ") {
+		if column+1+len(word) > 78 {
+			msg.WriteString("\r\n ")
+			column = 1
+		} else {
+			msg.WriteByte(' ')
+			column++
+		}
+		msg.WriteString(word)
+		column += len(word)
+	}
+	msg.WriteString("\r\n")
 }
 
 func buildEmailBody(formData models.FormData, origin string, now time.Time) string {

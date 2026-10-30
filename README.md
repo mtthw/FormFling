@@ -162,6 +162,11 @@ Each visitor IP can send up to `RATE_LIMIT_MAX_EMAILS` successful emails in a ro
 {"status": "error", "error": "description"}
 ```
 
+Submission names are limited to 100 Unicode characters, subjects to 200 Unicode
+characters, and email addresses to 254 bytes. Oversized fields receive the normal
+validation error response (HTTP 400 for API requests, or `#form-error` for browser
+forms). Long email headers are encoded and folded without truncating their values.
+
 ## Development
 
 The [Justfile](Justfile) provides local and Docker Compose commands. With `just` installed, run `just` to list them, `just dev` to start the service from `.env`, or `just check` to run tests, vet, and build.

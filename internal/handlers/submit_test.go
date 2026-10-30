@@ -35,6 +35,49 @@ func (m *mockEmailService) SendEmail(formData models.FormData, origin string) er
 	return nil
 }
 
+func TestSubmitHandlerRejectsOversizedHeaderFields(t *testing.T) {
+	for _, contentType := range []string{"application/json", "application/x-www-form-urlencoded"} {
+		for _, field := range []string{"name", "subject", "email"} {
+			t.Run(contentType+"/"+field, func(t *testing.T) {
+				values := map[string]string{
+					"name": "Alice", "email": "alice@example.com", "message": strings.Repeat("a", 64),
+				}
+				switch field {
+				case "name":
+					values[field] = strings.Repeat("🙂", 101)
+				case "subject":
+					values[field] = strings.Repeat("A", 1200)
+				case "email":
+					values[field] = strings.Repeat("a", 243) + "@example.com"
+				}
+				var body string
+				if contentType == "application/json" {
+					data, err := json.Marshal(values)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body = string(data)
+				} else {
+					form := url.Values{}
+					for key, value := range values {
+						form.Set(key, value)
+					}
+					body = form.Encode()
+				}
+				email := &mockEmailService{}
+				request := httptest.NewRequest(http.MethodPost, "/submit", strings.NewReader(body))
+				request.Header.Set("Content-Type", contentType)
+				request.Header.Set("Accept", "application/json")
+				response := httptest.NewRecorder()
+				newTestSubmitHandler(email).Handle(response, request)
+				if response.Code != http.StatusBadRequest || email.calls != 0 {
+					t.Fatalf("status = %d, email calls = %d; want 400 and no mail", response.Code, email.calls)
+				}
+			})
+		}
+	}
+}
+
 func TestSubmitHandler_RejectsOversizedBodies(t *testing.T) {
 	tests := []struct {
 		name          string

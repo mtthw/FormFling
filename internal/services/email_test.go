@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"io"
 	"mime"
 	"mime/quotedprintable"
@@ -10,6 +11,7 @@ import (
 
 	"formfling/internal/config"
 	"formfling/internal/models"
+	"formfling/internal/utils"
 )
 
 func TestBuildMessagePlainTextAndReplyTo(t *testing.T) {
@@ -106,5 +108,76 @@ func TestBuildMessageFallbackSubjectAndOptionalFields(t *testing.T) {
 	}
 	if strings.Contains(string(decoded), "Phone:") || strings.Contains(string(decoded), "Website:") || strings.Contains(string(decoded), "Submitted from:") {
 		t.Error("empty optional fields appeared in body")
+	}
+}
+
+func TestBuildMessageFoldsHeadersWithoutChangingValues(t *testing.T) {
+	for _, text := range []string{"A", "é", "🙂", "a \"\\ b "} {
+		for _, fallback := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q/fallback=%t", text, fallback), func(t *testing.T) {
+				name := strings.TrimSpace(strings.Repeat(text, 10))
+				if text != "a \"\\ b " {
+					name = strings.Repeat(text, utils.MaxNameCharacters)
+				}
+				subject := strings.TrimSpace(strings.Repeat(text, 20))
+				if text != "a \"\\ b " {
+					subject = strings.Repeat(text, utils.MaxSubjectCharacters)
+				}
+				if fallback {
+					subject = ""
+				}
+				// Configured recipient names must also be safely folded.
+				toName := strings.TrimSpace(strings.Repeat(text, 1200))
+				service := NewEmailService(&config.Config{
+					FromEmail: "sender@example.com", ToEmail: "owner@example.com",
+					ToName: toName, Timezone: "UTC",
+				})
+				raw, err := service.buildMessage(models.FormData{
+					Name: name, Email: "alice@example.com", Subject: subject,
+				}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				headers := strings.SplitN(raw, "\r\n\r\n", 2)[0]
+				for _, line := range strings.Split(headers, "\r\n") {
+					if len(line) > 78 {
+						t.Errorf("header line exceeds 78 bytes: %d", len(line))
+					}
+				}
+				message, err := mail.ReadMessage(strings.NewReader(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for header, want := range map[string]string{"From": name, "To": toName} {
+					addr, err := mail.ParseAddress(message.Header.Get(header))
+					if err != nil || addr.Name != want {
+						t.Fatalf("%s did not round-trip: %v", header, err)
+					}
+				}
+				want := subject
+				if fallback {
+					want = "Message from " + name
+				}
+				got, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
+				if err != nil || got != want {
+					t.Fatalf("subject did not round-trip: %q, %v", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestBuildMessageRejectsOversizedHeaderFields(t *testing.T) {
+	service := NewEmailService(&config.Config{
+		FromEmail: "sender@example.com", ToEmail: "owner@example.com", Timezone: "UTC",
+	})
+	for _, form := range []models.FormData{
+		{Name: strings.Repeat("a", 101), Email: "alice@example.com"},
+		{Name: "Alice", Email: "alice@example.com", Subject: strings.Repeat("a", 1200)},
+		{Name: "Alice", Email: strings.Repeat("a", 243) + "@example.com"},
+	} {
+		if _, err := service.buildMessage(form, ""); err == nil {
+			t.Fatal("expected oversized header field to be rejected")
+		}
 	}
 }
