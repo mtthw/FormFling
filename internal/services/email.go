@@ -20,6 +20,14 @@ import (
 	"formfling/internal/utils"
 )
 
+const (
+	preferredHeaderLineBytes = 78
+
+	// A 42-byte chunk produces a 68-byte encoded word, which fits after
+	// "Subject: " within the preferred line length.
+	maxHeaderTextChunkBytes = 42
+)
+
 type EmailService struct {
 	config *config.Config
 }
@@ -101,29 +109,34 @@ func (s *EmailService) buildMessage(formData models.FormData, origin string) (st
 
 // Encode long text even when it is ASCII: mime.WordEncoder otherwise leaves
 // ASCII untouched, including unbroken strings that cannot be folded safely.
-// Each encoded word is at most 68 bytes, with no UTF-8 rune split across words.
+// Keep UTF-8 runes intact when splitting text into encoded words.
 func encodeHeaderText(value string) string {
-	if len(value) <= 42 {
+	if len(value) <= maxHeaderTextChunkBytes {
 		return mime.QEncoding.Encode("UTF-8", value)
 	}
 	var words []string
 	chunk := ""
 	for _, r := range value {
-		if len(chunk)+len(string(r)) > 42 {
-			words = append(words, "=?UTF-8?B?"+base64.StdEncoding.EncodeToString([]byte(chunk))+"?=")
+		character := string(r)
+		if len(chunk)+len(character) > maxHeaderTextChunkBytes {
+			words = append(words, encodeBase64HeaderWord(chunk))
 			chunk = ""
 		}
-		chunk += string(r)
+		chunk += character
 	}
 	if chunk != "" {
-		words = append(words, "=?UTF-8?B?"+base64.StdEncoding.EncodeToString([]byte(chunk))+"?=")
+		words = append(words, encodeBase64HeaderWord(chunk))
 	}
 	return strings.Join(words, " ")
 }
 
+func encodeBase64HeaderWord(value string) string {
+	return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(value)) + "?="
+}
+
 func formatAddress(name, address string) string {
 	name = sanitizeHeaderText(name)
-	if len(name) > 42 {
+	if len(name) > maxHeaderTextChunkBytes {
 		return encodeHeaderText(name) + " " + (&mail.Address{Address: address}).String()
 	}
 	return (&mail.Address{Name: name, Address: address}).String()
@@ -135,7 +148,7 @@ func writeHeader(msg *bytes.Buffer, name, value string) {
 	msg.WriteString(name + ":")
 	column := len(name) + 1
 	for _, word := range strings.Split(value, " ") {
-		if column+1+len(word) > 78 {
+		if column+1+len(word) > preferredHeaderLineBytes {
 			msg.WriteString("\r\n ")
 			column = 1
 		} else {
