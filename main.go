@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"formfling/internal/config"
 	"formfling/internal/handlers"
@@ -58,8 +59,13 @@ func main() {
 		log.Fatal(err)
 	}
 	if spamFilter != nil {
+		digestLocation, err := time.LoadLocation(cfg.Timezone)
+		if err != nil {
+			log.Printf("Invalid TZ %q for the spam digest; using UTC: %v", cfg.Timezone, err)
+			digestLocation = time.UTC
+		}
 		go spamFilter.WatchRules(context.Background())
-		go spamFilter.RunDigest(context.Background(), emailService.SendSpamDigest)
+		go spamFilter.RunDigest(context.Background(), digestLocation, emailService.SendSpamDigest)
 	}
 
 	// Setup handlers

@@ -16,42 +16,58 @@ import (
 
 const (
 	pendingSuffix   = ".pending"
-	digestAge       = 7 * 24 * time.Hour
-	digestCheck     = time.Hour
+	digestHour      = 9
+	digestRetry     = time.Hour
 	maxPreviews     = 5
 	maxPreviewRunes = 100
 )
 
-// RunDigest checks on startup and hourly. Run one worker per queue.
-func (f *Filter) RunDigest(ctx context.Context, send func(body string) error) {
-	ticker := time.NewTicker(digestCheck)
-	defer ticker.Stop()
+// RunDigest sends on Saturday mornings and catches up on startup. Run one worker per queue.
+func (f *Filter) RunDigest(ctx context.Context, location *time.Location, send func(body string) error) {
 	var accepted bool
 	for ctx.Err() == nil {
+		now := time.Now().In(location)
+		cutoff := latestDigestTime(now)
+		wakeAt := cutoff.AddDate(0, 0, 7)
 		if !accepted {
 			var err error
-			accepted, err = f.sendDigest(time.Now(), send)
+			accepted, err = f.sendDigest(cutoff, send)
 			if err != nil {
 				log.Printf("Spam digest not sent; will retry: %v", err)
+				wakeAt = time.Now().Add(digestRetry)
 			}
 		}
 		if accepted {
 			if err := os.Remove(f.path + pendingSuffix); err != nil && !os.IsNotExist(err) {
 				log.Printf("Spam digest accepted but queue cleanup failed; will retry cleanup: %v", err)
+				wakeAt = time.Now().Add(digestRetry)
 			} else {
 				accepted = false
+				// A failed batch may have taken until a later week to clear.
+				continue
 			}
 		}
+		timer := time.NewTimer(time.Until(wakeAt))
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 	}
 }
 
-func (f *Filter) sendDigest(now time.Time, send func(string) error) (bool, error) {
-	ready, err := f.prepareDigest(now)
+func latestDigestTime(now time.Time) time.Time {
+	daysSinceSaturday := (int(now.Weekday()) - int(time.Saturday) + 7) % 7
+	cutoff := time.Date(now.Year(), now.Month(), now.Day()-daysSinceSaturday, digestHour, 0, 0, 0, now.Location())
+	if now.Before(cutoff) {
+		cutoff = cutoff.AddDate(0, 0, -7)
+	}
+	return cutoff
+}
+
+func (f *Filter) sendDigest(cutoff time.Time, send func(string) error) (bool, error) {
+	ready, err := f.prepareDigest(cutoff)
 	if err != nil || !ready {
 		return false, err
 	}
@@ -67,7 +83,7 @@ func (f *Filter) sendDigest(now time.Time, send func(string) error) (bool, error
 
 // Rotate a due queue under the same lock as append. New submissions then
 // write to a fresh queue while SMTP sends the stable pending batch.
-func (f *Filter) prepareDigest(now time.Time) (bool, error) {
+func (f *Filter) prepareDigest(cutoff time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	pending := f.path + pendingSuffix
@@ -77,7 +93,7 @@ func (f *Filter) prepareDigest(now time.Time) (bool, error) {
 		return false, err
 	}
 	first, err := firstQueuedAt(f.path)
-	if err != nil || first.IsZero() || now.Before(first.Add(digestAge)) {
+	if err != nil || first.IsZero() || first.After(cutoff) {
 		return false, err
 	}
 	if err := os.Rename(f.path, pending); err != nil {
