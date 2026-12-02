@@ -78,13 +78,21 @@ func (f *Filter) writeEntry(entry []byte) (err error) {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("must be a regular file accessible only by its owner")
+	if err := validateQueueFile(info); err != nil {
+		return err
 	}
 	if len(entry) == 0 {
 		return nil
 	}
-	if info.Size()+int64(len(entry)) > maxQueueBytes {
+	pending, err := os.Stat(f.path + pendingSuffix)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	size := info.Size()
+	if pending != nil {
+		size += pending.Size()
+	}
+	if size+int64(len(entry)) > maxQueueBytes {
 		return errors.New("queue is full")
 	}
 	if n, err := file.Write(entry); err != nil {
@@ -94,4 +102,11 @@ func (f *Filter) writeEntry(entry []byte) (err error) {
 		return err
 	}
 	return file.Sync()
+}
+
+func validateQueueFile(info os.FileInfo) error {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return errors.New("must be a regular file accessible only by its owner")
+	}
+	return nil
 }

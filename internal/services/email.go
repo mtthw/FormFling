@@ -56,7 +56,26 @@ func (s *EmailService) SendEmail(formData models.FormData, origin string) error 
 	if err != nil {
 		return err
 	}
+	return s.sendMessage(msg)
+}
 
+func (s *EmailService) SendSpamDigest(body string) error {
+	if !utils.ValidateEmail(s.config.FromEmail) || !utils.ValidateEmail(s.config.ToEmail) {
+		return fmt.Errorf("invalid email address in spam digest")
+	}
+	var msg bytes.Buffer
+	writeHeader(&msg, "Date", s.getLocalTime(s.config).Format(time.RFC1123Z))
+	writeHeader(&msg, "From", formatAddress("FormFling", s.config.FromEmail))
+	writeHeader(&msg, "To", formatAddress(s.config.ToName, s.config.ToEmail))
+	writeHeader(&msg, "Subject", "FormFling weekly spam digest")
+	encoded, err := writePlainText(&msg, body)
+	if err != nil {
+		return err
+	}
+	return s.sendMessage(encoded)
+}
+
+func (s *EmailService) sendMessage(msg string) error {
 	// Set up authentication information
 	auth := smtp.PlainAuth("", s.config.SMTPUsername, s.config.SMTPPassword, s.config.SMTPHost)
 
@@ -95,9 +114,13 @@ func (s *EmailService) buildMessage(formData models.FormData, origin string) (st
 	writeHeader(&msg, "To", to)
 	writeHeader(&msg, "Reply-To", replyTo)
 	writeHeader(&msg, "Subject", encodeHeaderText(subject))
+	return writePlainText(&msg, body)
+}
+
+func writePlainText(msg *bytes.Buffer, body string) (string, error) {
 	msg.WriteString("MIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
 	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
-	qp := quotedprintable.NewWriter(&msg)
+	qp := quotedprintable.NewWriter(msg)
 	if _, err := io.WriteString(qp, strings.ReplaceAll(body, "\n", "\r\n")); err != nil {
 		return "", fmt.Errorf("error encoding email body: %w", err)
 	}

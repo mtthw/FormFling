@@ -103,7 +103,9 @@ docker compose up -d
 
 Edit `spam-config/spam-rules.txt` on the host. FormFling checks for changes every five minutes and reloads changed rules without a restart or rebuild. If a reload fails, it keeps the previous rules and logs a warning. Emptying or removing the file disables filtering without clearing the queue.
 
-The config directory is mounted read-only and the queue lives in the `spam-data` volume across container restarts. Use one FormFling instance per queue. The queue contains submitted form data, is owner-only, and is capped at 32 MiB. If it fills or cannot be written, matching submissions get an error instead of being emailed or silently discarded. Automatic digests and cleanup are not available yet.
+The config directory is mounted read-only and the queue lives in the `spam-data` volume across container restarts. Use one FormFling instance per queue. The queue and any pending digest batch contain submitted form data, are owner-only, and are capped at 32 MiB combined. If the queue fills or cannot be written, matching submissions get an error instead of being emailed or silently discarded.
+
+When the oldest queued entry is at least seven days old, FormFling sends a digest to `TO_EMAIL` using the existing SMTP settings. It checks on startup and once an hour, and sends nothing if the queue is empty. The digest includes counts by rule and up to five short subject previews, without message bodies or links. Only the reported batch is deleted after SMTP accepts it. Failed sends are retried hourly, and submissions received during the send are kept for a later digest. If FormFling exits after SMTP accepts a digest but before the batch is deleted, it may send that batch again.
 
 ### Gmail Setup
 

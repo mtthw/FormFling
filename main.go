@@ -59,6 +59,7 @@ func main() {
 	}
 	if spamFilter != nil {
 		go spamFilter.WatchRules(context.Background())
+		go spamFilter.RunDigest(context.Background(), emailService.SendSpamDigest)
 	}
 
 	// Setup handlers
