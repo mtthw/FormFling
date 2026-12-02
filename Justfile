@@ -31,6 +31,20 @@ up:
 logs:
     docker compose logs -f
 
+# Show queued spam and any pending digest batch without changing either.
+spam:
+    @docker compose exec -T formfling sh -ec '\
+        queue=${SPAM_QUEUE_FILE:-spam.jsonl}; \
+        found=0; \
+        for file in "$queue.pending" "$queue"; do \
+            if [ -s "$file" ]; then \
+                printf "%s:\n" "$file"; \
+                cat -- "$file"; \
+                found=1; \
+            fi; \
+        done; \
+        if [ "$found" -eq 0 ]; then printf "No queued spam\n"; fi'
+
 # Stop the Docker Compose service.
 stop:
     docker compose stop
