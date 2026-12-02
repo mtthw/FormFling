@@ -33,17 +33,46 @@ logs:
 
 # Show queued spam and any pending digest batch without changing either.
 spam:
-    @docker compose exec -T formfling sh -ec '\
-        queue=${SPAM_QUEUE_FILE:-spam.jsonl}; \
-        found=0; \
-        for file in "$queue.pending" "$queue"; do \
-            if [ -s "$file" ]; then \
-                printf "%s:\n" "$file"; \
-                cat -- "$file"; \
-                found=1; \
-            fi; \
-        done; \
-        if [ "$found" -eq 0 ]; then printf "No queued spam\n"; fi'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    read_queue() {
+        docker compose exec -T formfling sh -ec '
+            queue=${SPAM_QUEUE_FILE:-spam.jsonl}
+            found=0
+            show() {
+                if [ -s "$1" ]; then
+                    printf "%s\n" "$2"
+                    cat -- "$1"
+                    found=1
+                fi
+            }
+            show "$queue.pending" "Pending digest"
+            show "$queue" "Current queue"
+            if [ "$found" -eq 0 ]; then printf "No queued spam\n"; fi'
+    }
+    if command -v jq >/dev/null; then
+        read_queue | jq -Rr '
+            def clean: gsub("[\u0000-\u0008\u000b-\u001f\u007f-\u009f]"; "");
+            def field: (. // "" | clean | gsub("\n"; " ")) | if . == "" then "—" else . end;
+            def optional($heading): select(. != null and . != "") | "  \($heading): \(. | field)";
+            if startswith("{") then
+                fromjson |
+                [
+                    "  Received: \(.timestamp | field)",
+                    "  Rule:     \(.rule | field)",
+                    "  Subject:  \(.form.subject | field)",
+                    "  From:     \(.form.name | field) <\(.form.email | field)>",
+                    (.form.phone | optional("Phone")),
+                    (.form.website | optional("Website")),
+                    "", "  Message:",
+                    (.form.message // "" | clean | split("\n")[] | "    " + .),
+                    ""
+                ] | join("\n")
+            else . end'
+    else
+        printf 'Install jq on the host for formatted output; showing raw entries.\n' >&2
+        read_queue
+    fi
 
 # Stop the Docker Compose service.
 stop:
