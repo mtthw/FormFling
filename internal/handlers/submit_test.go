@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +17,11 @@ import (
 	"formfling/internal/config"
 	"formfling/internal/models"
 	"formfling/internal/services"
+	"formfling/internal/spam"
 )
 
 func newTestSubmitHandler(email services.EmailSender) *SubmitHandler {
-	return NewSubmitHandler(email, config.RateLimitSettings{MaxEmails: 3, Window: 24 * time.Hour}, "https://example.com/contact?source=form#old-section")
+	return NewSubmitHandler(email, config.RateLimitSettings{MaxEmails: 3, Window: 24 * time.Hour}, "https://example.com/contact?source=form#old-section", nil)
 }
 
 // Mock email service for testing
@@ -33,6 +36,71 @@ func (m *mockEmailService) SendEmail(formData models.FormData, origin string) er
 		return errors.New("mock email service error")
 	}
 	return nil
+}
+
+func TestSubmitHandlerQuarantinesSpamBeforeRateLimit(t *testing.T) {
+	dir := t.TempDir()
+	rulesPath := filepath.Join(dir, "spam-rules.txt")
+	queuePath := filepath.Join(dir, "spam.jsonl")
+	if err := os.WriteFile(rulesPath, []byte("xevil\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	filter, err := spam.NewFilter(rulesPath, queuePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email := &mockEmailService{}
+	h := NewSubmitHandler(email, config.RateLimitSettings{MaxEmails: 1, Window: time.Hour}, "https://example.com/contact", filter)
+	check := func(subject, message string, wantStatus, wantCalls int) {
+		t.Helper()
+		body, err := json.Marshal(models.FormData{Name: "Alice", Email: "alice@example.com", Subject: subject, Message: message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		res := httptest.NewRecorder()
+		h.Handle(res, req)
+		if res.Code != wantStatus || email.calls != wantCalls {
+			t.Fatalf("%q: status = %d, email calls = %d; want %d, %d", subject, res.Code, email.calls, wantStatus, wantCalls)
+		}
+	}
+	clean := strings.Repeat("Please help with the CAPTCHA. ", 3)
+	spamMessage := clean + " Try XEViL!"
+	check("XEvil in an invalid form", "Too short", http.StatusBadRequest, 0)
+	check("First spam", spamMessage, http.StatusOK, 0)
+	check("Support", clean, http.StatusOK, 1)
+	check("Second spam", spamMessage, http.StatusOK, 1)
+	check("Follow-up", clean, http.StatusTooManyRequests, 1)
+
+	queue, err := os.ReadFile(queuePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSuffix(queue, []byte("\n")), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("got %d queued entries, want 2", len(lines))
+	}
+	for i, subject := range []string{"First spam", "Second spam"} {
+		var entry struct {
+			Rule string
+			Form models.FormData
+		}
+		if err := json.Unmarshal(lines[i], &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.Rule != "xevil" || entry.Form.Subject != subject || entry.Form.Message != spamMessage {
+			t.Errorf("unexpected entry: %+v", entry)
+		}
+	}
+
+	if err := os.Remove(queuePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(queuePath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check("Cannot queue", spamMessage, http.StatusServiceUnavailable, 1)
 }
 
 func TestSubmitHandlerRejectsOversizedHeaderFields(t *testing.T) {
@@ -294,7 +362,7 @@ func TestSubmitHandler_JSONRequest_Success(t *testing.T) {
 
 func TestSubmitHandler_HoneypotBrowserFormDoesNotSendOrUseLimit(t *testing.T) {
 	email := &mockEmailService{}
-	handler := NewSubmitHandler(email, config.RateLimitSettings{MaxEmails: 1, Window: time.Hour}, "https://example.com/contact")
+	handler := NewSubmitHandler(email, config.RateLimitSettings{MaxEmails: 1, Window: time.Hour}, "https://example.com/contact", nil)
 
 	spam := url.Values{"company_website": {"https://spam.example"}}
 	req := httptest.NewRequest(http.MethodPost, "/submit", strings.NewReader(spam.Encode()))

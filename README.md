@@ -80,11 +80,30 @@ Configure via environment variables:
 - `TRUSTED_PROXY_CIDRS` - Optional comma-separated CIDRs for reverse proxies that set `X-Forwarded-For`; default: none
 - `RATE_LIMIT_MAX_EMAILS` - Maximum successful emails per visitor IP in each rolling window (default: 3)
 - `RATE_LIMIT_WINDOW` - Rolling window as a Go duration, such as `1h`, `24h`, or `48h` (default: `24h`)
+- `SPAM_RULES_FILE` - Path to a local spam rules file. Unset, missing, or empty files leave filtering off.
+- `SPAM_QUEUE_FILE` - Path to the private spam queue (default: `spam.jsonl`)
 - `EXPOSE_VERSION` - Set to `false` to omit the build version from the public health response (default: `true`; invalid values prevent startup)
 
 See [.env.example](.env.example) for all options.
 
 Submission emails use the visitor's name as the display name, `FROM_EMAIL` as the actual sender, and the visitor's email as `Reply-To`. Replies in most mail clients go to the visitor. The submitted subject is used when present; otherwise the subject is `Message from <name>`. The default message is plain text and starts with the visitor's message. Configure your mail provider to authenticate the `FROM_EMAIL` domain (SPF and/or DKIM) for reliable delivery. A form visitor's address should not be used as `From`, because their domain may not authorize your SMTP server to send mail for it.
+
+### Optional local spam filtering
+
+Put one literal word or phrase per line in `spam-rules.txt`. The filter ignores case and repeated whitespace, and checks the submitted subject and message. Lines beginning with `#` and blank lines are ignored. Matching submissions are queued on disk instead of emailed, without using a rate-limit slot.
+
+With Compose, create the optional rules file on the host. If you skip this, the same Compose command works and filtering stays off:
+
+```bash
+mkdir -p spam-config
+# If you already have local rules, copy spam-rules.txt into spam-config/ instead.
+printf '%s\n' xevil > spam-config/spam-rules.txt
+docker compose up -d
+```
+
+Edit `spam-config/spam-rules.txt` on the host. FormFling checks for changes every five minutes and reloads changed rules without a restart or rebuild. If a reload fails, it keeps the previous rules and logs a warning. Emptying or removing the file disables filtering without clearing the queue.
+
+The config directory is mounted read-only and the queue lives in the `spam-data` volume across container restarts. Use one FormFling instance per queue. The queue contains submitted form data, is owner-only, and is capped at 32 MiB. If it fills or cannot be written, matching submissions get an error instead of being emailed or silently discarded. Automatic digests and cleanup are not available yet.
 
 ### Gmail Setup
 

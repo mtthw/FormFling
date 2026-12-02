@@ -23,6 +23,8 @@ type Config struct {
 	TrustedProxyCIDRs  string
 	RateLimitMaxEmails string
 	RateLimitWindow    string
+	SpamRulesFile      string
+	SpamQueueFile      string
 	ExposeVersion      string
 }
 
@@ -41,6 +43,8 @@ func Load() *Config {
 		TrustedProxyCIDRs:  getEnv("TRUSTED_PROXY_CIDRS", ""),
 		RateLimitMaxEmails: getEnv("RATE_LIMIT_MAX_EMAILS", "3"),
 		RateLimitWindow:    getEnv("RATE_LIMIT_WINDOW", "24h"),
+		SpamRulesFile:      getEnv("SPAM_RULES_FILE", ""),
+		SpamQueueFile:      getEnv("SPAM_QUEUE_FILE", "spam.jsonl"),
 		ExposeVersion:      getEnv("EXPOSE_VERSION", "true"),
 	}
 

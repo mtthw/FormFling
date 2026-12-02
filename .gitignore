@@ -29,6 +29,8 @@ go.work.sum
 
 # Optional local spam rules
 /spam-rules.txt
+/spam-config/
+/spam.jsonl
 
 # Editor/IDE
 # .idea/

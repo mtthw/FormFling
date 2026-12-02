@@ -17,9 +17,14 @@ services:
       TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-}
       RATE_LIMIT_MAX_EMAILS: ${RATE_LIMIT_MAX_EMAILS:-3}
       RATE_LIMIT_WINDOW: ${RATE_LIMIT_WINDOW:-24h}
+      SPAM_RULES_FILE: /etc/formfling/spam-rules.txt
+      SPAM_QUEUE_FILE: /var/lib/formfling/spam.jsonl
       EXPOSE_VERSION: ${EXPOSE_VERSION:-true}
       PORT: ${PORT:-8080}
       TZ: ${TZ:-UTC}
+    volumes:
+      - ./spam-config:/etc/formfling:ro
+      - spam-data:/var/lib/formfling
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:$${PORT:-8080}/health"]
@@ -27,3 +32,6 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+volumes:
+  spam-data:

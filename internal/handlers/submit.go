@@ -16,19 +16,22 @@ import (
 	"formfling/internal/config"
 	"formfling/internal/models"
 	"formfling/internal/services"
+	"formfling/internal/spam"
 	"formfling/internal/utils"
 )
 
 type SubmitHandler struct {
 	emailService   services.EmailSender
+	spamFilter     *spam.Filter
 	rateLimiter    *emailRateLimiter
 	trustedProxies []netip.Prefix
 	redirectURL    string
 }
 
-func NewSubmitHandler(emailService services.EmailSender, rateLimit config.RateLimitSettings, redirectURL string, trustedProxies ...netip.Prefix) *SubmitHandler {
+func NewSubmitHandler(emailService services.EmailSender, rateLimit config.RateLimitSettings, redirectURL string, spamFilter *spam.Filter, trustedProxies ...netip.Prefix) *SubmitHandler {
 	return &SubmitHandler{
 		emailService:   emailService,
+		spamFilter:     spamFilter,
 		rateLimiter:    newEmailRateLimiter(rateLimit),
 		trustedProxies: trustedProxies,
 		redirectURL:    redirectURL,
@@ -102,6 +105,18 @@ func (h *SubmitHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	if err := utils.ValidateForm(formData); err != nil {
 		h.handleError(w, r, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if h.spamFilter != nil {
+		matched, err := h.spamFilter.Quarantine(formData)
+		if err != nil {
+			log.Printf("Error saving blocked submission: %v", err)
+			h.handleError(w, r, "failed to process submission", http.StatusServiceUnavailable)
+			return
+		}
+		if matched {
+			h.handleSuccess(w, r)
+			return
+		}
 	}
 	complete, retryAfter := h.rateLimiter.reserve(clientIP(r, h.trustedProxies))
 	if complete == nil {

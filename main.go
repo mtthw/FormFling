@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"formfling/internal/handlers"
 	"formfling/internal/middleware"
 	"formfling/internal/services"
+	"formfling/internal/spam"
 )
 
 // Set at build time from the nearest Git release tag.
@@ -51,9 +53,16 @@ func main() {
 
 	// Initialize services
 	emailService := services.NewEmailService(cfg)
+	spamFilter, err := spam.NewFilter(cfg.SpamRulesFile, cfg.SpamQueueFile)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if spamFilter != nil {
+		go spamFilter.WatchRules(context.Background())
+	}
 
 	// Setup handlers
-	submitHandler := handlers.NewSubmitHandler(emailService, rateLimit, cfg.StatusRedirectURL, trustedProxies...)
+	submitHandler := handlers.NewSubmitHandler(emailService, rateLimit, cfg.StatusRedirectURL, spamFilter, trustedProxies...)
 	publicVersion := ""
 	if exposeVersion {
 		publicVersion = version
